@@ -3,17 +3,19 @@
 TODO: download files directly from https://prod-dcd-datasets-cache-zipfiles.s3.eu-west-1.amazonaws.com/9dz247gnyb-2.zip
 """
 
-
 __version__ = "0.1.0.dev5"
 
-import pandas as pd
-from os import path
-import numpy as np
-from glob import glob as _glob
 import re
 import wave
 from collections.abc import Sequence
-from typing import Literal, Union, Callable, Tuple, Iterator, Optional
+from glob import glob as _glob
+from os import path
+from typing import Callable, Iterator, Literal, Optional, Tuple, Union
+
+import numpy as np
+import pandas as pd
+
+from .wavread import wavread
 
 VoiceTask = Literal[
     "all", "/a/", "/i/", "blue", "hard", "away", "egg", "lemon", "peter"
@@ -87,7 +89,9 @@ class PVQD:
             # fmt:off
             converters={
                 "Participant ID ": lambda v: v.strip().upper(),
-                "Gender": lambda v: {"m": "male", "f": "female"}.get(v.lower(), v.lower()),
+                "Gender": lambda v: {"m": "male", "f": "female"}.get(
+                    v.lower(), v.lower()
+                ),
             },
             # fmt:on
         ).set_index("Participant ID ")
@@ -400,8 +404,11 @@ class PVQD:
             framerate, x = self._read_file(file, tstart, tend, normalize)
 
             if bool(auxdata):
-                yield id, framerate, x, pd.Series(
-                    list(auxdata), index=aux_cols, name=id
+                yield (
+                    id,
+                    framerate,
+                    x,
+                    pd.Series(list(auxdata), index=aux_cols, name=id),
                 )
             else:
                 yield id, framerate, x
@@ -465,22 +472,7 @@ class PVQD:
                 if tend > talt:
                     tend = talt
 
-        with wave.open(file) as wobj:
-            nchannels, sampwidth, framerate, nframes, *_ = wobj.getparams()
-            dtype = f"<i{sampwidth}" if sampwidth > 1 else "u1"
-            n0 = round(framerate * tstart) if tstart else 0
-            n1 = round(framerate * tend) if tend else nframes
-            b = wobj.readframes(n1)
-
-        x = np.frombuffer(b, dtype, offset=n0 * nchannels * sampwidth)
-
-        if nchannels > 1:
-            x = x.reshape(-1, nchannels)
-
-        if normalize:
-            x = x / 2.0 ** (sampwidth * 8 - 1 if sampwidth > 1 else 8)
-
-        return framerate, x
+        return wavread(file, tstart, tend, normalize)
 
     def __getitem__(self, key) -> Tuple[int, np.array]:
         """get recording data by id
@@ -490,7 +482,7 @@ class PVQD:
         :return: sampling rate in Samples/second and numpy array
         :rtype: Tuple[int, np.array]
 
-        The function returns acoustic data of the default voice task 
+        The function returns acoustic data of the default voice task
         (PVQD.default_task) with default padding (PVQD.default_padding)
         """
         return self.read_data(key)
